@@ -52,7 +52,10 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
 #cam video{flex:1;width:100%;object-fit:cover}
 #cam .ov{position:absolute;left:10%;right:10%;top:40%;height:20%;border:3px solid #3fae72;border-radius:12px;box-shadow:0 0 0 2000px rgba(0,0,0,.35)}
 #cam .hint{position:absolute;left:0;right:0;top:calc(40% - 40px);text-align:center;color:#fff;font-size:16px}
-#cam button{position:absolute;bottom:30px;left:50%;transform:translateX(-50%)}
+#cam .camBtns{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 12px}
+#zoomBox{display:flex;gap:6px}
+#zoomBox button{background:#fff;color:#1f6f43;border:0;border-radius:10px;padding:12px 14px;font-weight:700;font-size:16px}
+#zoomBox button.on{background:#3fae72;color:#fff}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;opacity:0;transition:.2s;pointer-events:none;z-index:30}
 #toast.on{opacity:.95}
 </style>
@@ -74,7 +77,8 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
   <button class="btn" id="printAll" disabled>🖨 印待印清單</button>
 </div>
 
-<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><div class="hint">把條碼放進綠框，距離約 10～15 公分<br><small id="camSt"></small></div><button class="btn red" id="camClose">關閉相機</button></div>
+<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><div class="hint">把條碼放進綠框，距離約 10～15 公分<br><small id="camSt"></small></div><div class="camBtns"><span id="zoomBox"></span><button class="btn" id="camShot" type="button">📸 拍照辨識（小條碼）</button><button class="btn red" id="camClose" type="button">關閉</button></div></div>
+<input type="file" id="shotIn" accept="image/*" capture="environment" hidden>
 
 <dialog id="dlgSet">
   <h3 style="margin-top:0">標籤設定</h3>
@@ -477,9 +481,19 @@ $('scan').onclick = async () => {
   try {
     $('cam').style.display = 'flex'; scanning = true; $('camSt').textContent = '準備相機中…';
     const det = await getDetector();
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
     const track = stream.getVideoTracks()[0];
-    try { const cap = track.getCapabilities ? track.getCapabilities() : {}; if (cap.focusMode && cap.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    let cap = {};
+    try { cap = track.getCapabilities ? track.getCapabilities() : {}; if (cap.focusMode && cap.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    // 光學／相機變焦：小條碼用 2 倍，手機可以拿遠一點、對得到焦
+    $('zoomBox').innerHTML = '';
+    if (cap.zoom && cap.zoom.max >= 2) {
+      const zs = [1, 2, Math.min(3, cap.zoom.max)].filter((z, i, a) => a.indexOf(z) === i);
+      $('zoomBox').innerHTML = zs.map(z => `<button type="button" data-z="${z}">${z}×</button>`).join('');
+      const setZ = async z => { try { await track.applyConstraints({ advanced: [{ zoom: z }] }); } catch (e) {} $('zoomBox').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.z === z)); };
+      $('zoomBox').onclick = e => { const b = e.target.closest('button[data-z]'); if (b) setZ(+b.dataset.z); };
+      setZ(2);
+    }
     const v = $('vid'); v.srcObject = stream; await v.play();
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
     let n = 0;
@@ -489,9 +503,13 @@ $('scan').onclick = async () => {
       const vw = v.videoWidth, vh = v.videoHeight;
       if (vw && vh) {
         n++;
-        let sx = 0, sy = 0, sw = vw, sh = vh;
-        if (n % 2) { sw = vw * 0.9; sh = vh * 0.45; sx = (vw - sw) / 2; sy = (vh - sh) / 2; }   // 單數張：只看中間；雙數張：整個畫面
-        const k = Math.min(1, 1280 / Math.max(sw, sh));
+        // 輪流三種範圍：①中間區域（原始解析度）②整個畫面 ③中間更小一塊放大 2 倍（數位變焦，給小條碼用）
+        let sx = 0, sy = 0, sw = vw, sh = vh, k;
+        const pass = n % 3;
+        if (pass === 1) { sw = vw * 0.9; sh = vh * 0.45; k = Math.min(1, 1920 / sw); }
+        else if (pass === 2) { k = Math.min(1, 1280 / Math.max(sw, sh)); }
+        else { sw = vw * 0.5; sh = vh * 0.22; k = Math.min(2, 1600 / sw); }
+        sx = (vw - sw) / 2; sy = (vh - sh) / 2;
         cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
         cx.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
         try {
@@ -504,6 +522,28 @@ $('scan').onclick = async () => {
     };
     loop();
   } catch (e) { stopCam(); toast('無法開啟相機：' + e.message); }
+};
+// 拍照辨識：用手機原本的相機拍一張高畫質照片（iPhone 會自動用微距），再從照片找條碼
+$('camShot').onclick = () => { $('shotIn').value = ''; $('shotIn').click(); };
+$('shotIn').onchange = async e => {
+  const f = e.target.files && e.target.files[0]; if (!f) return;
+  toast('辨識照片中…');
+  try {
+    const det = await getDetector();
+    const img = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = URL.createObjectURL(f); });
+    const W0 = img.naturalWidth, H0 = img.naturalHeight;
+    const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    // 整張（縮到 2400）→ 中間一半（原始解析度）→ 中間四分之一
+    for (const [r, max] of [[1, 2400], [0.6, 2400], [0.35, 2000]]) {
+      const sw = W0 * r, sh = H0 * r, k = Math.min(1.5, max / Math.max(sw, sh));
+      cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
+      cx.drawImage(img, (W0 - sw) / 2, (H0 - sh) / 2, sw, sh, 0, 0, cv.width, cv.height);
+      const res = await det.detect(cv);
+      const hit = (res || []).find(b => eanOk(b.rawValue) || (/^\d{12}$/.test(b.rawValue) && eanOk('0' + b.rawValue)));
+      if (hit) { found(hit.rawValue); return; }
+    }
+    toast('照片裡找不到條碼，請讓條碼佔畫面大一點、對焦清楚再拍');
+  } catch (err) { toast('辨識失敗：' + err.message); }
 };
 function stopCam() {
   scanning = false;
