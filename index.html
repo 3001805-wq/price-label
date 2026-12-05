@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f6f43">
+<title>價格查詢標籤機</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#17201b;--mut:#6b7570;--line:#dfe5e1;--pri:#1f6f43;--pri2:#e7f3ec;--red:#d6262d}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111614;--card:#1a211e;--ink:#e8eeea;--mut:#9aa5a0;--line:#2c3631;--pri:#3fae72;--pri2:#173326}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,"Noto Sans TC","PingFang TC",sans-serif;padding-bottom:96px}
+header{background:var(--pri);color:#fff;padding:14px 16px 12px;position:sticky;top:0;z-index:5}
+header h1{margin:0 0 10px;font-size:19px}
+.srch{display:flex;gap:8px}
+.srch input{flex:1;min-width:0;font-size:18px;padding:11px 12px;border:0;border-radius:10px}
+.srch button{border:0;border-radius:10px;padding:0 14px;font-size:16px;font-weight:700;background:#fff;color:var(--pri)}
+.st{font-size:13px;opacity:.9;margin-top:8px}
+main{padding:12px 16px;max-width:720px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.hit{display:flex;justify-content:space-between;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.hit:last-child{border-bottom:0}
+.hit small{color:var(--mut)}
+.nm{font-weight:700;font-size:18px}
+.mut{color:var(--mut);font-size:14px}
+.prices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.pbox{border:2px solid var(--line);border-radius:12px;padding:10px;cursor:pointer}
+.pbox.on{border-color:var(--pri);background:var(--pri2)}
+.pbox b{display:block;font-size:26px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:0;border-radius:10px;padding:12px 16px;font-size:16px;font-weight:700;background:var(--pri);color:#fff}
+.btn.sec{background:var(--pri2);color:var(--pri)}
+.btn.red{background:var(--red)}
+input.num{width:110px;font-size:18px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+canvas.pv{display:block;max-width:100%;margin:10px auto;border:1px dashed var(--mut);background:#fff;image-rendering:pixelated}
+.q{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.q:last-child{border-bottom:0}
+.bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:space-between;align-items:center}
+dialog{border:0;border-radius:14px;padding:16px;width:min(92vw,460px);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+label.f{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:10px 0}
+select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+#cam{position:fixed;inset:0;background:#000;z-index:20;display:none;flex-direction:column}
+#cam video{flex:1;width:100%;object-fit:cover}
+#cam .ov{position:absolute;left:10%;right:10%;top:38%;height:22%;border:3px solid #3fae72;border-radius:12px}
+#cam button{position:absolute;bottom:30px;left:50%;transform:translateX(-50%)}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;opacity:0;transition:.2s;pointer-events:none;z-index:30}
+#toast.on{opacity:.95}
+</style>
+</head>
+<body>
+<header>
+  <h1>價格查詢標籤機</h1>
+  <form class="srch" id="sf">
+    <input id="q" placeholder="掃描或輸入條碼／品名" inputmode="search" autocomplete="off" enterkeyhint="search">
+    <button type="button" id="scan" aria-label="相機掃描">📷</button>
+    <button>查詢</button>
+  </form>
+  <div class="st" id="st">商品資料載入中…</div>
+</header>
+<main id="main"></main>
+<div class="bar">
+  <button class="btn sec" id="setBtn">⚙ 標籤設定</button>
+  <span class="mut" id="qInfo">待印 0 張</span>
+  <button class="btn" id="printAll" disabled>🖨 印待印清單</button>
+</div>
+
+<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><button class="btn red" id="camClose">關閉相機</button></div>
+
+<dialog id="dlgSet">
+  <h3 style="margin-top:0">標籤設定</h3>
+  <label class="f">標籤寬（mm）<input class="num" id="sW" type="number" min="20" max="104"></label>
+  <label class="f">標籤高（mm）<input class="num" id="sH" type="number" min="15" max="150"></label>
+  <label class="f">印表機解析度<select id="sDpi"><option value="8">203 dpi（大多數）</option><option value="12">300 dpi</option></select></label>
+  <label class="f">印完一張<select id="sEnd"><option value="label">跳到下一張標籤（標籤紙）</option><option value="feed">走紙 3 行（連續紙）</option><option value="none">不動作</option></select></label>
+  <label class="f">標籤上顯示<select id="sShow"><option value="all">品名＋價格＋條碼</option><option value="nobc">品名＋價格</option></select></label>
+  <label class="f">日期<select id="sDate"><option value="1">印上今天日期</option><option value="0">不印</option></select></label>
+  <div class="row" style="justify-content:flex-end;margin-top:14px">
+    <button class="btn sec" id="testPrint" type="button">印測試標籤</button>
+    <button class="btn" type="button" onclick="saveSet()">儲存</button>
+  </div>
+</dialog>
+<div id="toast"></div>
+
+<script>
+// 跟萬家福購物車共用同一個 Apps Script（條碼單資料庫 catver/catall、線上價格 prices）
+const gas = 'https://script.google.com/macros/s/AKfycbwUO_YYugwDX0XqYYDKjz6oxaJG8SZeKvpkJpbrlLRmv6OAkArbb5OL6Sjhia6V4RUo/exec';
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => n == null ? '—' : '$' + Math.round(n).toLocaleString();
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('pl_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('pl_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+async function api(params) {
+  const r = await fetch(gas + '?' + new URLSearchParams(params));
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || '讀取失敗');
+  return j;
+}
+
+/* ===== 條碼單資料庫：下載到手機（IndexedDB），之後查詢不用等 ===== */
+let CAT = null;   // rows: [條碼, 品名, 售價, 入數, Fullcode前段, 單位]
+function idb(mode, fn) {
+  return new Promise((ok, no) => {
+    try {
+      const rq = indexedDB.open('pricelabel', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+      rq.onerror = () => no(rq.error);
+      rq.onsuccess = () => { const tx = rq.result.transaction('kv', mode); const r = fn(tx.objectStore('kv')); tx.oncomplete = () => ok(r && r.result); tx.onerror = () => no(tx.error); };
+    } catch (e) { no(e); }
+  });
+}
+function catUse(d) {
+  if (!d || !d.rows || !d.rows.length) return;
+  const byId = {};
+  d.rows.forEach((r, i) => { if (!(r[0] in byId)) byId[r[0]] = i; });
+  CAT = { ver: d.ver, rows: d.rows, low: d.rows.map(r => String(r[1]).toLowerCase()), byId };
+  $('st').textContent = `條碼單 ${d.rows.length.toLocaleString()} 項已就緒・查詢時自動帶入線上價格`;
+}
+async function catInit() {
+  try { catUse(await idb('readonly', st => st.get('cat'))); } catch (e) {}
+  try {
+    const v = await api({ action: 'catver' });
+    if (CAT && CAT.ver === v.ver) return;
+    $('st').textContent = CAT ? '條碼單有新版本，下載中…' : '第一次使用：下載條碼單資料中（約幾秒）…';
+    const d = await api({ action: 'catall' });
+    catUse(d);
+    try { await idb('readwrite', st => st.put({ ver: d.ver, rows: d.rows }, 'cat')); } catch (e) {}
+  } catch (e) { if (!CAT) $('st').textContent = '⚠ 條碼單資料讀取失敗：' + e.message; }
+}
+const fullOf = r => r[4] ? r[4] + String(r[3]).padStart(2, '0') : '';   // Fullcode＝線上購物商品貨號
+const item = r => ({ code: r[0], name: String(r[1]).replace(/（\d+入）$/, ''), sub: r[6] || '', cat: r[2], pack: r[3], full: fullOf(r) });   // r[6]＝細目名稱
+
+/* ===== 國際條碼 ===== */
+function eanOk(c) {
+  c = String(c || ''); if (!/^(\d{8}|\d{13})$/.test(c)) return false;
+  const d = c.split('').map(Number), last = d.pop();
+  return (10 - d.reverse().reduce((s, n, i) => s + n * (i % 2 === 0 ? 3 : 1), 0) % 10) % 10 === last;
+}
+function eanBits(c) {
+  const L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
+  const G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'];
+  const R = L.map(x => x.replace(/./g, b => b === '0' ? '1' : '0'));
+  const P = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+  const d = String(c).split('').map(Number); let left, right;
+  if (d.length === 13) { const par = P[d[0]]; left = d.slice(1, 7).map((n, i) => (par[i] === 'L' ? L : G)[n]).join(''); right = d.slice(7).map(n => R[n]).join(''); }
+  else { left = d.slice(0, 4).map(n => L[n]).join(''); right = d.slice(4).map(n => R[n]).join(''); }
+  return '101' + left + '01010' + right + '101';
+}
+
+/* ===== 查詢 ===== */
+let cur = null;          // 目前商品 { code,name,cat,full, online, use:'online'|'cat'|'manual', manual }
+let hits = [];
+function find(q) {
+  q = q.trim(); if (!q || !CAT) return [];
+  if (/^\d{6,}$/.test(q)) {
+    if (q in CAT.byId) return [item(CAT.rows[CAT.byId[q]])];
+    if (q.length === 12 && ('0' + q) in CAT.byId) return [item(CAT.rows[CAT.byId['0' + q]])];
+    const out = [];
+    for (let i = 0; i < CAT.rows.length && out.length < 50; i++) { const r = CAT.rows[i]; if (String(r[0]).indexOf(q) >= 0 || fullOf(r).indexOf(q) >= 0) out.push(item(r)); }
+    return out;
+  }
+  const ws = q.toLowerCase().split(/\s+/).filter(Boolean), out = [];
+  for (let i = 0; i < CAT.rows.length && out.length < 80; i++) if (ws.every(w => CAT.low[i].indexOf(w) >= 0)) out.push(item(CAT.rows[i]));
+  return out;
+}
+$('sf').onsubmit = e => {
+  e.preventDefault();
+  const q = $('q').value.trim(); if (!q) return;
+  if (!CAT) { toast('條碼單資料還在下載，請稍候'); return; }
+  hits = find(q);
+  if (hits.length === 1) pick(0);
+  else { cur = null; render(); }
+  if (/^\d{8,}$/.test(q)) $('q').select();
+};
+async function pick(i) {
+  const it = hits[i]; if (!it) return;
+  cur = Object.assign({}, it, { online: null, loading: !!it.full, use: 'cat', manual: null });
+  hits = []; render();
+  if (!it.full) return;
+  try {
+    const j = await api({ action: 'prices', ids: it.full });
+    const p = j.prices && j.prices[it.full];
+    if (cur && cur.full === it.full) {
+      cur.loading = false;
+      if (p && p.available && p.price != null) { cur.online = p.price; cur.promo = p.promo || ''; cur.promoAuto = !!p.promo; cur.use = 'online'; }
+      render();
+    }
+  } catch (err) { if (cur && cur.full === it.full) { cur.loading = false; cur.err = err.message; render(); } }
+}
+const PROMO = { bogo: '買一送一', half: '第二件五折' };
+const priceOf = c => c.use === 'manual' ? c.manual : c.use === 'online' && c.online != null ? c.online : c.cat;
+
+/* ===== 標籤設定 ===== */
+let S = Object.assign({ w: 60, h: 40, dpm: 8, end: 'label', show: 'all', date: '1' }, store.get('set', {}));
+function openSet() { $('sW').value = S.w; $('sH').value = S.h; $('sDpi').value = S.dpm; $('sEnd').value = S.end; $('sShow').value = S.show; $('sDate').value = S.date; $('dlgSet').showModal(); }
+function readSet() { S = { w: +$('sW').value || 40, h: +$('sH').value || 30, dpm: +$('sDpi').value, end: $('sEnd').value, show: $('sShow').value, date: $('sDate').value }; }
+function saveSet() { readSet(); store.set('set', S); $('dlgSet').close(); render(); toast('已儲存'); }
+$('setBtn').onclick = openSet;
+$('testPrint').onclick = () => { readSet(); printLabels([{ name: '測試標籤 紐西蘭洋蔥1Kg/袋', sub: '進口洋蔥1Kg', full: '2201011100101', pack: 1, price: 69, code: '4710018101519', qty: 1, promo: 'bogo' }]); };
+
+/* ===== 畫標籤（黑白點陣，直接給熱感／標籤印表機） ===== */
+function wrap(ctx, text, maxW, maxLines) {
+  const lines = []; let line = '';
+  for (const ch of String(text)) {
+    if (ctx.measureText(line + ch).width > maxW && line) { lines.push(line); line = ch; if (lines.length === maxLines) break; }
+    else line += ch;
+  }
+  if (lines.length < maxLines && line) lines.push(line);
+  else if (lines.length === maxLines && line && lines.join('').length < String(text).length) lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…';
+  return lines.slice(0, maxLines);
+}
+// 促銷版面：最上面黑底「買1送1／第2件5折」、品名、規格（第2件5折右邊加「兩件 xxx 元」）、中間大字單件價格＋元、最下面貨號日期＋右下條碼
+function drawPromo(lb, W, H, m, x, font, fit) {
+  const promo = lb.promo, P = lb.price;
+  const num = v => v == null ? '—' : String(Math.round(v * 10) / 10);
+  // 1. 黑底橫條
+  const bh = Math.round(H * 0.19);
+  x.fillRect(0, 0, W, bh);
+  const t = promo === 'bogo' ? '買1送1' : '第2件5折';
+  fit(t, 900, bh * 0.86, W - m * 2);
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.fillText(t, W / 2, bh * 0.07); x.textAlign = 'left'; x.fillStyle = '#000';
+  let y = bh + Math.round(0.6 * S.dpm);
+  // 2. 品名
+  const f1 = fit(lb.name, 700, H * 0.095, W - m * 2);
+  x.fillText(lb.name, m, y); y += f1 * 1.12;
+  // 3. 規格（細目名稱）；第二件五折右邊加「兩件 xxx 元」，買一送一不另外標
+  const t2 = promo === 'half' && P != null ? `兩件 ${num(P * 1.5)} 元` : '';
+  let f2 = Math.round(H * 0.085);
+  if (t2) {
+    f2 = fit(t2, 900, f2, W * 0.5);
+    const w2 = x.measureText(t2).width;
+    x.textAlign = 'right'; x.fillText(t2, W - m, y); x.textAlign = 'left';
+    if (lb.sub) { fit(lb.sub, 500, f2, W - m * 3 - w2); x.fillText(lb.sub, m, y); }
+    y += f2 * 1.1;
+  } else if (lb.sub) { f2 = fit(lb.sub, 500, f2, W - m * 2); x.fillText(lb.sub, m, y); y += f2 * 1.1; }
+  // 4. 最下面：貨號＋日期（左）、條碼（右）
+  const fb = Math.round(H * 0.07), yb = H - m - fb;
+  const full = String(lb.full || '');
+  const d = new Date();
+  const left = [full.length === 13 ? `${full.slice(0, 2)}-${full.slice(2, 8)}-${full.slice(8, 11)}-${full.slice(11)}` : '', S.date === '1' ? `${d.getMonth() + 1}/${d.getDate()}` : ''].filter(Boolean).join('  ');
+  let bcTop = yb;
+  if (S.show === 'all' && eanOk(lb.code)) {
+    const bits = eanBits(lb.code);
+    const mod = Math.max(1, Math.floor((W * 0.4) / bits.length));
+    const bw = bits.length * mod, bx = W - m - bw;
+    const digH = Math.round(H * 0.055), bcH = Math.round(H * 0.1);
+    bcTop = H - m - digH - bcH;
+    for (let i = 0; i < bits.length; i++) if (bits[i] === '1') x.fillRect(bx + i * mod, bcTop, mod, bcH);
+    fit(lb.code, 500, digH, bw); x.textAlign = 'center'; x.fillText(lb.code, bx + bw / 2, bcTop + bcH); x.textAlign = 'left';
+    fit(left, 500, fb, bx - m * 2); x.fillText(left, m, yb);
+  } else { fit(left, 500, fb, W - m * 2); x.fillText(left, m, yb); }
+  // 5. 中間：大字單件價格＋「元」
+  const pt = num(P), top = y, bot = Math.min(yb, bcTop) - Math.round(0.6 * S.dpm);
+  const yuan = Math.round(H * 0.085);
+  const pf = fit(pt, 900, (bot - top) * 1.08, W - m * 2 - yuan * 2);
+  const pw = x.measureText(pt).width, px0 = Math.max(m, Math.min((W - pw) / 2, W - m - yuan * 1.8 - pw));
+  const py = top + (bot - top - pf * 0.95) / 2 - pf * 0.05;
+  x.fillText(pt, px0, py);
+  x.font = `700 ${yuan}px ${font}`; x.fillText('元', px0 + pw + yuan * 0.8, py + pf * 0.95 - yuan * 1.3);
+  return x.canvas;
+}
+// 版面照萬家福貨架價格標籤：左上品名兩行、右上入數、中間大字價格＋「元」、右下條碼、左下貨號
+// 有買一送一／第二件五折時改成促銷版面：最上面整條黑底大字，下面是單件價、平均一件、大字平均價
+function drawLabel(lb) {
+  const W = Math.round(S.w * S.dpm), H = Math.round(S.h * S.dpm), m = Math.round(1.5 * S.dpm);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000'; x.textBaseline = 'top';
+  const font = '"Noto Sans TC","Noto Sans CJK TC","PingFang TC",sans-serif';
+  const fit = (txt, weight, size, maxW) => { let f = Math.max(8, Math.round(size)); x.font = `${weight} ${f}px ${font}`; while (x.measureText(txt).width > maxW && f > 8) { f--; x.font = `${weight} ${f}px ${font}`; } return f; };
+  const promo = PROMO[lb.promo] ? lb.promo : '';
+  if (promo) return drawPromo(lb, W, H, m, x, font, fit);
+  const showBc = S.show === 'all' && eanOk(lb.code);
+  let y = m;
+
+  // ===== 最上面 =====
+  let rightW = 0;
+  if (promo) {
+    // 促銷：整條黑底白字拉滿寬度
+    const bh = Math.round(H * 0.22);
+    x.fillRect(0, 0, W, bh);
+    const t = promo === 'bogo' ? '買1送1' : '第2件5折';
+    fit(t, 900, bh * 0.86, W - m * 2);
+    x.fillStyle = '#fff'; x.textAlign = 'center'; x.fillText(t, W / 2, bh * 0.07); x.textAlign = 'left'; x.fillStyle = '#000';
+    y = bh + Math.round(0.5 * S.dpm);
+  } else if (lb.pack > 1) {
+    const t = lb.pack + '入'; fit(t, 700, H * 0.11, W * 0.25);
+    rightW = x.measureText(t).width; x.fillText(t, W - m - rightW, m);
+  }
+  // 品名（粗體）＋細目名稱（促銷版面空間不夠就省略細目）
+  const f1 = fit(lb.name, 700, H * (promo ? 0.1 : 0.12), W - m * 2 - (rightW ? rightW + m : 0));
+  x.fillText(lb.name, m, y); y += f1 * 1.12;
+  if (lb.sub && !promo) { const f2 = fit(lb.sub, 500, H * 0.095, W - m * 2); x.fillText(lb.sub, m, y); y += f2 * 1.12; }
+
+  // ===== 最下面一行：貨號、日期（促銷版面加「單件不特價」） =====
+  const fb = Math.round(H * 0.075), yb = H - m - fb;
+  x.font = `500 ${fb}px ${font}`;
+  const full = String(lb.full || '');
+  const fullTxt = full.length === 13 ? `${full.slice(0, 2)}-${full.slice(2, 8)}-${full.slice(8, 11)}-${full.slice(11)}` : '';
+  const d = new Date(), dateTxt = S.date === '1' ? `${d.getMonth() + 1}/${d.getDate()}` : '';
+  x.fillText(promo ? [fullTxt, dateTxt].filter(Boolean).join('  ') : fullTxt, m, yb);
+  x.textAlign = 'right'; x.fillText(promo ? '（單件不特價）' : dateTxt, W - m, yb); x.textAlign = 'left';
+
+  // ===== 右下：國際條碼 =====
+  const pTop = y + Math.round(0.2 * S.dpm), pBot = yb - Math.round(0.4 * S.dpm);
+  let bx = W - m;
+  if (showBc) {
+    const bits = eanBits(lb.code);
+    const mod = Math.max(1, Math.floor((W * 0.44 - m) / bits.length));
+    const bw = bits.length * mod; bx = W - m - bw;
+    const digH = Math.round(H * 0.075), bcH = Math.round(H * (promo ? 0.15 : 0.17)), bcTop = pBot - digH - bcH;
+    for (let i = 0; i < bits.length; i++) if (bits[i] === '1') x.fillRect(bx + i * mod, bcTop, mod, bcH);
+    fit(lb.code, 500, digH, bw); x.textAlign = 'center'; x.fillText(lb.code, bx + bw / 2, bcTop + bcH + 1); x.textAlign = 'left';
+    x.font = `700 ${Math.round(H * 0.09)}px ${font}`; x.textAlign = 'right';
+    x.fillText('元', W - m, bcTop - Math.round(H * 0.1)); x.textAlign = 'left';
+  }
+  const numTxt = v => v == null ? '—' : String(Math.round(v * 10) / 10);
+  let zTop = pTop;
+  const zoneW = (showBc ? bx - m : W - m - Math.round(H * 0.1)) - m;
+
+  // ===== 促銷：單件價、平均一件 =====
+  let big = lb.price;
+  if (promo) {
+    const avg = lb.price == null ? null : lb.price * (promo === 'bogo' ? 0.5 : 0.75);
+    // 同一行：「單件196元」（小）＋「平均一件」（粗大），讓大字價格有更多高度
+    const t1 = `單件${numTxt(lb.price)}元 `;
+    let fs2 = Math.round(H * 0.11), fs1 = Math.round(fs2 * 0.78);
+    const widthOf = () => { x.font = `700 ${fs1}px ${font}`; const a = x.measureText(t1).width; x.font = `900 ${fs2}px ${font}`; return a + x.measureText('平均一件').width; };
+    while (widthOf() > W - m * 2 && fs2 > 10) { fs2--; fs1 = Math.round(fs2 * 0.78); }
+    x.font = `700 ${fs1}px ${font}`; const w1 = x.measureText(t1).width;
+    x.fillText(t1, m, zTop + (fs2 - fs1) * 0.8);
+    x.font = `900 ${fs2}px ${font}`; x.fillText('平均一件', m + w1, zTop);
+    zTop += fs2 * 1.08;
+    big = avg;
+  }
+  // ===== 大字價格 =====
+  const priceTxt = numTxt(big);
+  const pf = fit(priceTxt, 900, (pBot - zTop) * 1.05, zoneW - m);
+  const pw = x.measureText(priceTxt).width, px0 = promo ? m + Math.max(0, (zoneW - pw) / 2) : m + (zoneW - pw) / 2;
+  x.fillText(priceTxt, px0, zTop + (pBot - zTop - pf * 0.95) / 2 - pf * 0.05);
+  if (!showBc) { x.font = `700 ${Math.round(H * 0.09)}px ${font}`; x.fillText('元', Math.min(W - m - Math.round(H * 0.09), px0 + pw + Math.round(0.5 * S.dpm)), pBot - Math.round(H * 0.12)); }
+  return c;
+}
+
+/* ===== 送到 RawBT：ESC/POS 點陣圖（GS v 0），中文不會亂碼 ===== */
+function escposOf(canvas) {
+  const W = canvas.width, H = canvas.height, bw = Math.ceil(W / 8);
+  const px = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+  const out = [0x1D, 0x76, 0x30, 0x00, bw & 255, bw >> 8, H & 255, H >> 8];
+  for (let yy = 0; yy < H; yy++) for (let b = 0; b < bw; b++) {
+    let v = 0;
+    for (let k = 0; k < 8; k++) { const xx = b * 8 + k; if (xx < W) { const i = (yy * W + xx) * 4; if (px[i] + px[i + 1] + px[i + 2] < 384) v |= 0x80 >> k; } }
+    out.push(v);
+  }
+  if (S.end === 'label') out.push(0x1D, 0x0C);          // GS FF：送到下一張標籤的開頭
+  else if (S.end === 'feed') out.push(0x1B, 0x64, 0x03);  // ESC d 3：走紙 3 行
+  return out;
+}
+function toB64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.slice(i, i + 0x8000)); return btoa(s); }
+function printLabels(labels) {
+  const bytes = [0x1B, 0x40];                              // ESC @ 初始化
+  labels.forEach(lb => { const one = escposOf(drawLabel(lb)); for (let n = 0; n < (lb.qty || 1); n++) for (let i = 0; i < one.length; i++) bytes.push(one[i]); });
+  const url = 'rawbt:base64,' + toB64(bytes);
+  if (/Android/i.test(navigator.userAgent)) location.href = url;
+  else { toast('iPhone 不能直接送 RawBT，改用分享圖片'); shareImage(labels[0]); }
+}
+async function shareImage(lb) {               // 備用：把標籤圖片分享給 RawBT（或其他列印 App）
+  const c = drawLabel(lb);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  const file = new File([blob], 'label.png', { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); } catch (e) {} }
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'label.png'; a.click(); }
+}
+
+/* ===== 待印清單 ===== */
+let queue = store.get('queue', []);
+function saveQ() { store.set('queue', queue); const n = queue.reduce((s, q) => s + q.qty, 0); $('qInfo').textContent = `待印 ${n} 張`; $('printAll').disabled = !n; }
+function curLabel(qty) { return { name: cur.name, sub: cur.sub, full: cur.full, pack: cur.pack, price: priceOf(cur), code: cur.code, qty: qty || 1, promo: cur.promo || '' }; }
+$('printAll').onclick = () => { if (queue.length) printLabels(queue); };
+
+/* ===== 畫面 ===== */
+function render() {
+  let h = '';
+  if (cur) {
+    const p = priceOf(cur);
+    h += `<div class="card"><div class="nm">${esc(cur.name)}</div>
+      <div class="mut">條碼 ${esc(cur.code)}${cur.full ? '・貨號 ' + esc(cur.full) : ''}</div>
+      <div class="prices">
+        <div class="pbox ${cur.use === 'online' ? 'on' : ''}" data-use="online"><span class="mut">線上購物價${cur.promo ? '（' + (cur.promo === 'bogo' ? '買一送一' : '第二件五折') + '）' : ''}</span>
+          <b>${cur.loading ? '查詢中…' : cur.online != null ? money(cur.online) : '<span class="mut" style="font-size:15px">' + (cur.err ? '讀取失敗' : '線上查無') + '</span>'}</b></div>
+        <div class="pbox ${cur.use === 'cat' ? 'on' : ''}" data-use="cat"><span class="mut">條碼單售價</span><b>${money(cur.cat)}</b></div>
+      </div>
+      <div class="row" style="margin-bottom:10px"><span class="mut">促銷標示</span>
+        <select id="promoSel"><option value="">不標示</option><option value="bogo" ${cur.promo === 'bogo' ? 'selected' : ''}>買一送一</option><option value="half" ${cur.promo === 'half' ? 'selected' : ''}>第二件五折</option></select>
+        ${cur.promo && cur.promoAuto ? '<span class="mut">（線上購物正在' + PROMO[cur.promo] + '）</span>' : ''}</div>
+      <div class="row" style="margin-bottom:10px"><span class="mut">自訂價格</span><input class="num" id="man" type="number" inputmode="numeric" placeholder="不改留空" value="${cur.use === 'manual' ? cur.manual : ''}"></div>
+      <canvas class="pv" id="pv"></canvas>
+      <div class="row" style="justify-content:space-between">
+        <div class="row"><span class="mut">張數</span><input class="num" id="cnt" type="number" min="1" value="1" style="width:70px"></div>
+        <div class="row"><button class="btn sec" data-a="share">分享圖片</button><button class="btn sec" data-a="add">＋ 加入待印</button><button class="btn" data-a="print">🖨 列印</button></div>
+      </div></div>`;
+  }
+  if (hits.length) h += `<div class="card"><div class="mut" style="margin-bottom:4px">找到 ${hits.length}${hits.length >= 80 ? '+' : ''} 項，點一下選擇</div>` +
+    hits.map((it, i) => `<div class="hit" data-i="${i}"><div><div>${esc(it.name)}</div><small>${esc(it.code)}</small></div><b>${money(it.cat)}</b></div>`).join('') + `</div>`;
+  else if (!cur && $('q').value.trim() && CAT) h += `<div class="card mut">找不到「${esc($('q').value.trim())}」</div>`;
+  if (queue.length) h += `<div class="card"><div class="row" style="justify-content:space-between"><b>待印清單</b><button class="btn sec" data-a="qclear" style="padding:6px 12px">清空</button></div>` +
+    queue.map((q, i) => `<div class="q"><div><div>${esc(q.name)}</div><small class="mut">${money(q.price)}${PROMO[q.promo] ? '・' + PROMO[q.promo] : ''}・${q.qty} 張</small></div><button class="btn sec" data-a="qdel" data-i="${i}" style="padding:6px 12px">移除</button></div>`).join('') + `</div>`;
+  if (!h) h = `<div class="card mut">用相機 📷 或掃描槍掃商品條碼，也可以輸入品名查詢。<br>查到後會自動帶入<b>萬家福線上購物的即時價格</b>，確認後按「列印」送到 RawBT 印出價格標籤。</div>`;
+  $('main').innerHTML = h;
+  if (cur) { const pv = $('pv'), c = drawLabel(curLabel()); pv.width = c.width; pv.height = c.height; pv.getContext('2d').drawImage(c, 0, 0); pv.style.width = Math.min(c.width * 1.2, 340) + 'px'; }
+  saveQ();
+}
+$('main').addEventListener('click', e => {
+  const hit = e.target.closest('.hit'); if (hit) { pick(+hit.dataset.i); return; }
+  const pb = e.target.closest('.pbox'); if (pb && cur) { if (pb.dataset.use === 'online' && cur.online == null) return; cur.use = pb.dataset.use; render(); return; }
+  const b = e.target.closest('[data-a]'); if (!b) return;
+  const a = b.dataset.a, n = Math.max(1, parseInt(($('cnt') || {}).value, 10) || 1);
+  if (a === 'print') printLabels([curLabel(n)]);
+  else if (a === 'share') shareImage(curLabel());
+  else if (a === 'add') { queue.push(curLabel(n)); saveQ(); toast('已加入待印'); cur = null; $('q').value = ''; render(); $('q').focus(); }
+  else if (a === 'qdel') { queue.splice(+b.dataset.i, 1); render(); }
+  else if (a === 'qclear') { queue = []; render(); }
+});
+$('main').addEventListener('change', e => {
+  if (e.target.id === 'promoSel' && cur) { cur.promo = e.target.value; const pv = $('pv'), c = drawLabel(curLabel()); pv.getContext('2d').drawImage(c, 0, 0); }
+});
+$('main').addEventListener('input', e => {
+  if (e.target.id === 'man' && cur) {
+    const v = parseFloat(e.target.value);
+    if (v > 0) { cur.manual = v; cur.use = 'manual'; } else if (cur.use === 'manual') cur.use = cur.online != null ? 'online' : 'cat';
+    const pv = $('pv'), c = drawLabel(curLabel()); pv.getContext('2d').drawImage(c, 0, 0);
+    document.querySelectorAll('.pbox').forEach(x => x.classList.toggle('on', x.dataset.use === cur.use));
+  }
+});
+
+/* ===== 相機掃描：Android Chrome 用內建條碼辨識；iPhone 等不支援的自動改用 ZXing 掃描程式 ===== */
+let stream = null, scanning = false, zx = null;
+function found(v) { stopCam(); if (navigator.vibrate) navigator.vibrate(80); $('q').value = v; $('sf').requestSubmit(); }
+function loadZXing() {
+  return new Promise((ok, no) => {
+    if (window.ZXing) return ok();
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+    sc.onload = ok; sc.onerror = () => no(new Error('掃描程式下載失敗'));
+    document.head.appendChild(sc);
+  });
+}
+$('scan').onclick = async () => {
+  try {
+    $('cam').style.display = 'flex'; scanning = true;
+    if ('BarcodeDetector' in window) {
+      const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'code_128'] });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      $('vid').srcObject = stream; await $('vid').play();
+      const loop = async () => {
+        if (!scanning) return;
+        try { const r = await det.detect($('vid')); if (r.length) { found(r[0].rawValue); return; } } catch (e) {}
+        setTimeout(loop, 150);
+      };
+      loop();
+    } else {
+      toast('啟動相機中…');
+      await loadZXing();
+      const hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.CODE_128]);
+      zx = new ZXing.BrowserMultiFormatReader(hints, 200);
+      await zx.decodeFromConstraints({ video: { facingMode: 'environment' } }, $('vid'), res => { if (res && scanning) found(res.getText()); });
+    }
+  } catch (e) { stopCam(); toast('無法開啟相機：' + e.message); }
+};
+function stopCam() {
+  scanning = false;
+  if (zx) { try { zx.reset(); } catch (e) {} zx = null; }
+  if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
+  $('cam').style.display = 'none';
+}
+$('camClose').onclick = stopCam;
+
+render();
+catInit();
+</script>
+</body>
+</html>
