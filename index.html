@@ -74,7 +74,7 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
   <button class="btn" id="printAll" disabled>🖨 印待印清單</button>
 </div>
 
-<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><div class="hint">把條碼放進綠框，距離約 10～15 公分</div><button class="btn red" id="camClose">關閉相機</button></div>
+<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><div class="hint">把條碼放進綠框，距離約 10～15 公分<br><small id="camSt"></small></div><button class="btn red" id="camClose">關閉相機</button></div>
 
 <dialog id="dlgSet">
   <h3 style="margin-top:0">標籤設定</h3>
@@ -438,57 +438,69 @@ $('main').addEventListener('input', e => {
   }
 });
 
-/* ===== 相機掃描（加速版） =====
-   1. Android Chrome 用內建條碼辨識；iPhone 用 WebAssembly 版 ZXing（比舊的 JavaScript 版快很多）
-   2. 只辨識畫面中間那一條（綠框），而且縮小到 960 寬再辨識，速度快好幾倍
-   3. 一張辨識完馬上接下一張，不等待；只收檢查碼正確的國際條碼，不會誤讀 */
-let stream = null, scanning = false, detector = null;
+/* ===== 相機掃描 =====
+   Android Chrome：內建條碼辨識。iPhone 等：WebAssembly 版 ZXing（快）；載入失敗再退回舊的 JavaScript 版 ZXing（慢但穩）。
+   辨識時輪流用「綠框區域」和「整個畫面」，條碼放歪、放偏也掃得到。 */
+let stream = null, scanning = false, detector = null, detKind = '';
 const SCAN_FORMATS = ['ean_13', 'ean_8', 'upc_a'];
-function loadPolyfill() {
-  return new Promise((ok, no) => {
-    if (window.BarcodeDetectionAPI) return ok();
-    const sc = document.createElement('script');
-    sc.src = 'https://cdn.jsdelivr.net/npm/barcode-detector@2.3.1/dist/iife/pure.js';
-    sc.onload = ok; sc.onerror = () => no(new Error('掃描程式下載失敗'));
-    document.head.appendChild(sc);
-  });
+const isAndroid = /Android/i.test(navigator.userAgent);
+function loadScript(src) {
+  return new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => no(new Error('下載失敗')); document.head.appendChild(sc); });
 }
 async function getDetector() {
   if (detector) return detector;
-  if ('BarcodeDetector' in window) {
-    try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13')) return detector = new BarcodeDetector({ formats: SCAN_FORMATS }); } catch (e) {}
+  if (isAndroid && 'BarcodeDetector' in window) {
+    try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13')) { detKind = '內建'; return detector = new BarcodeDetector({ formats: SCAN_FORMATS }); } } catch (e) {}
   }
-  await loadPolyfill();
-  return detector = new BarcodeDetectionAPI.BarcodeDetector({ formats: SCAN_FORMATS });
+  try {
+    if (!window.BarcodeDetectionAPI) await loadScript('https://cdn.jsdelivr.net/npm/barcode-detector@2.3.1/dist/iife/pure.js');
+    const d = new BarcodeDetectionAPI.BarcodeDetector({ formats: SCAN_FORMATS });
+    const t = document.createElement('canvas'); t.width = t.height = 16; await d.detect(t);   // 確認 WebAssembly 真的能用
+    detKind = 'WASM'; return detector = d;
+  } catch (e) {
+    // 退回舊版 JavaScript ZXing
+    if (!window.ZXing) await loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js');
+    const hints = new Map();
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A]);
+    hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    const rd = new ZXing.MultiFormatReader(); rd.setHints(hints);
+    detKind = 'JS';
+    return detector = { detect: async cv => {
+      try { const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.HTMLCanvasElementLuminanceSource(cv))); return [{ rawValue: rd.decode(bmp).getText() }]; }
+      catch (err) { return []; }
+    } };
+  }
 }
-// 進入頁面後先在背景準備好掃描程式，按 📷 時就不用等下載
-setTimeout(() => { if (!('BarcodeDetector' in window)) getDetector().then(d => { const c = document.createElement('canvas'); c.width = c.height = 8; d.detect(c).catch(() => {}); }).catch(() => {}); }, 1500);
+setTimeout(() => { getDetector().catch(() => {}); }, 1500);   // 背景先準備好
 function found(v) { stopCam(); if (navigator.vibrate) navigator.vibrate(80); $('q').value = v; $('sf').requestSubmit(); }
 $('scan').onclick = async () => {
   try {
-    $('cam').style.display = 'flex'; scanning = true;
+    $('cam').style.display = 'flex'; scanning = true; $('camSt').textContent = '準備相機中…';
     const det = await getDetector();
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
     const track = stream.getVideoTracks()[0];
     try { const cap = track.getCapabilities ? track.getCapabilities() : {}; if (cap.focusMode && cap.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
     const v = $('vid'); v.srcObject = stream; await v.play();
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    let n = 0;
+    $('camSt').textContent = '掃描中（' + detKind + '）';
     const loop = async () => {
       if (!scanning) return;
       const vw = v.videoWidth, vh = v.videoHeight;
       if (vw && vh) {
-        // 畫面中間 70% 寬、35% 高的區域（對應綠框）
-        const sw = vw * 0.8, sh = vh * 0.35, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
-        const k = Math.min(1, 960 / sw);
+        n++;
+        let sx = 0, sy = 0, sw = vw, sh = vh;
+        if (n % 2) { sw = vw * 0.9; sh = vh * 0.45; sx = (vw - sw) / 2; sy = (vh - sh) / 2; }   // 單數張：只看中間；雙數張：整個畫面
+        const k = Math.min(1, 1280 / Math.max(sw, sh));
         cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
         cx.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
         try {
           const r = await det.detect(cv);
-          const hit = r.find(b => eanOk(b.rawValue) || (/^\d{12}$/.test(b.rawValue) && eanOk('0' + b.rawValue)));
+          const hit = (r || []).find(b => eanOk(b.rawValue) || (/^\d{12}$/.test(b.rawValue) && eanOk('0' + b.rawValue)));
           if (hit) { found(hit.rawValue); return; }
-        } catch (e) {}
+        } catch (e) { $('camSt').textContent = '辨識錯誤：' + e.message; }
       }
-      requestAnimationFrame(loop);
+      setTimeout(loop, detKind === 'JS' ? 60 : 0);
     };
     loop();
   } catch (e) { stopCam(); toast('無法開啟相機：' + e.message); }
