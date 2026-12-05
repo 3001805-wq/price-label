@@ -11,6 +11,8 @@
 <meta name="apple-mobile-web-app-title" content="車銷查價機">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f4f6f5;--card:#fff;--ink:#17201b;--mut:#6b7570;--line:#dfe5e1;--pri:#1f6f43;--pri2:#e7f3ec;--red:#d6262d}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111614;--card:#1a211e;--ink:#e8eeea;--mut:#9aa5a0;--line:#2c3631;--pri:#3fae72;--pri2:#173326}}
@@ -218,136 +220,129 @@ function wrap(ctx, text, maxW, maxLines) {
   else if (lines.length === maxLines && line && lines.join('').length < String(text).length) lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…';
   return lines.slice(0, maxLines);
 }
-// 促銷版面：最上面黑底「買1送1／第2件5折」、品名、規格（第2件5折右邊加「兩件 xxx 元」）、中間大字單件價格＋元、最下面貨號日期＋右下條碼
-function drawPromo(lb, W, H, m, x, font, fit) {
-  const promo = lb.promo, P = lb.price;
-  const num = v => v == null ? '—' : String(Math.round(v * 10) / 10);
-  // 1. 黑底橫條
-  const bh = Math.round(H * 0.19);
-  x.fillRect(0, 0, W, bh);
-  const t = promo === 'bogo' ? '買1送1' : '第2件5折';
-  fit(t, 900, bh * 0.86, W - m * 2);
-  x.fillStyle = '#fff'; x.textAlign = 'center'; x.fillText(t, W / 2, bh * 0.07); x.textAlign = 'left'; x.fillStyle = '#000';
-  let y = bh + Math.round(0.6 * S.dpm);
-  // 2. 品名
-  const f1 = fit(lb.name, 700, H * 0.095, W - m * 2);
-  x.fillText(lb.name, m, y); y += f1 * 1.12;
-  // 3. 規格（細目名稱）；第二件五折右邊加「兩件 xxx 元」，買一送一不另外標
-  const t2 = promo === 'half' && P != null ? `兩件 ${num(P * 1.5)} 元` : '';
-  let f2 = Math.round(H * 0.085);
-  if (t2) {
-    f2 = fit(t2, 900, f2, W * 0.5);
-    const w2 = x.measureText(t2).width;
-    x.textAlign = 'right'; x.fillText(t2, W - m, y); x.textAlign = 'left';
-    if (lb.sub) { fit(lb.sub, 500, f2, W - m * 3 - w2); x.fillText(lb.sub, m, y); }
-    y += f2 * 1.1;
-  } else if (lb.sub) { f2 = fit(lb.sub, 500, f2, W - m * 2); x.fillText(lb.sub, m, y); y += f2 * 1.1; }
-  // 4. 最下面：貨號＋日期（左）、條碼（右）
-  const fb = Math.round(H * 0.07), yb = H - m - fb;
-  const full = String(lb.full || '');
-  const d = new Date();
-  const left = [full.length === 13 ? `${full.slice(0, 2)}-${full.slice(2, 8)}-${full.slice(8, 11)}-${full.slice(11)}` : '', S.date === '1' ? `${d.getMonth() + 1}/${d.getDate()}` : ''].filter(Boolean).join('  ');
-  let bcTop = yb;
-  if (S.show === 'all' && eanOk(lb.code)) {
-    const bits = eanBits(lb.code);
-    const mod = Math.max(1, Math.floor((W * 0.4) / bits.length));
-    const bw = bits.length * mod, bx = W - m - bw;
-    const digH = Math.round(H * 0.055), bcH = Math.round(H * 0.1);
-    bcTop = H - m - digH - bcH;
-    for (let i = 0; i < bits.length; i++) if (bits[i] === '1') x.fillRect(bx + i * mod, bcTop, mod, bcH);
-    fit(lb.code, 500, digH, bw); x.textAlign = 'center'; x.fillText(lb.code, bx + bw / 2, bcTop + bcH); x.textAlign = 'left';
-    fit(left, 500, fb, bx - m * 2); x.fillText(left, m, yb);
-  } else { fit(left, 500, fb, W - m * 2); x.fillText(left, m, yb); }
-  // 5. 中間：大字單件價格＋「元」
-  const pt = num(P), top = y, bot = Math.min(yb, bcTop) - Math.round(0.6 * S.dpm);
-  const yuan = Math.round(H * 0.085);
-  const pf = fit(pt, 900, (bot - top) * 1.08, W - m * 2 - yuan * 2);
-  const pw = x.measureText(pt).width, px0 = Math.max(m, Math.min((W - pw) / 2, W - m - yuan * 1.8 - pw));
-  const py = top + (bot - top - pf * 0.95) / 2 - pf * 0.05;
-  x.fillText(pt, px0, py);
-  x.font = `700 ${yuan}px ${font}`; x.fillText('元', px0 + pw + yuan * 0.8, py + pf * 0.95 - yuan * 1.3);
-  return x.canvas;
+/* ===== 畫標籤 =====
+   用文字「實際筆畫範圍」來排版（measureText 的 actualBoundingBox），iPhone、Android 字型不同也不會跑位；
+   字型統一用 Noto Sans TC 網路字型，兩種手機印出來一樣 */
+const LFONT = '"Noto Sans TC","PingFang TC","Noto Sans CJK TC",sans-serif';
+function lctx(x) {
+  const fontOf = (w, s) => `${w} ${Math.max(6, Math.round(s))}px ${LFONT}`;
+  const box = (t, w, s) => { x.font = fontOf(w, s); const mm = x.measureText(t); return { w: mm.width, a: mm.actualBoundingBoxAscent, d: mm.actualBoundingBoxDescent, s }; };
+  // 找出最大字級：寬度 ≤ maxW、筆畫高度 ≤ maxH
+  const fitBox = (t, w, maxW, maxH) => {
+    let s = maxH * 1.6, b = box(t, w, s);
+    while ((b.w > maxW || b.a + b.d > maxH) && s > 6) { s *= Math.min(0.97, Math.max(0.6, Math.min(maxW / b.w, maxH / (b.a + b.d)))); b = box(t, w, s); }
+    return b;
+  };
+  // 畫字：top＝筆畫最上緣的位置；align: left | center | right
+  const draw = (t, w, b, px, top, align) => { x.font = fontOf(w, b.s); x.textAlign = align || 'left'; x.textBaseline = 'alphabetic'; x.fillText(t, px, top + b.a); x.textAlign = 'left'; };
+  return { fitBox, draw };
 }
-// 版面照萬家福貨架價格標籤：左上品名兩行、右上入數、中間大字價格＋「元」、右下條碼、左下貨號
-// 有買一送一／第二件五折時改成促銷版面：最上面整條黑底大字，下面是單件價、平均一件、大字平均價
+function fullFmt(full) { full = String(full || ''); return full.length === 13 ? `${full.slice(0, 2)}-${full.slice(2, 8)}-${full.slice(8, 11)}-${full.slice(11)}` : ''; }
+const numTxt = v => v == null ? '—' : String(Math.round(v * 10) / 10);
+// 條碼：右下角，回傳條碼最上緣位置
+function drawBarcode(x, lb, W, H, m, bottom, wRatio, barH, digH, L) {
+  const bits = eanBits(lb.code);
+  const mod = Math.max(1, Math.floor((W * wRatio) / bits.length));
+  const bw = bits.length * mod, bx = W - m - bw;
+  const db = L.fitBox(lb.code, 500, bw, digH);
+  const digTop = bottom - (db.a + db.d);
+  const barTop = digTop - Math.round(H * 0.015) - barH;
+  for (let i = 0; i < bits.length; i++) if (bits[i] === '1') x.fillRect(bx + i * mod, barTop, mod, barH);
+  L.draw(lb.code, 500, db, bx + bw / 2, digTop, 'center');
+  return { bx, bw, top: barTop };
+}
 function drawLabel(lb) {
-  const W = Math.round(S.w * S.dpm), H = Math.round(S.h * S.dpm), m = Math.round(1.5 * S.dpm);
+  const W = Math.round(S.w * S.dpm), H = Math.round(S.h * S.dpm), m = Math.round(1.5 * S.dpm), g = Math.round(H * 0.03);
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d');
-  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000'; x.textBaseline = 'top';
-  const font = '"Noto Sans TC","Noto Sans CJK TC","PingFang TC",sans-serif';
-  const fit = (txt, weight, size, maxW) => { let f = Math.max(8, Math.round(size)); x.font = `${weight} ${f}px ${font}`; while (x.measureText(txt).width > maxW && f > 8) { f--; x.font = `${weight} ${f}px ${font}`; } return f; };
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#000';
+  const L = lctx(x);
   const promo = PROMO[lb.promo] ? lb.promo : '';
-  if (promo) return drawPromo(lb, W, H, m, x, font, fit);
   const showBc = S.show === 'all' && eanOk(lb.code);
-  let y = m;
+  const d = new Date(), dateTxt = S.date === '1' ? `${d.getMonth() + 1}/${d.getDate()}` : '';
+  let y = m, bannerB = null;
 
-  // ===== 最上面 =====
+  // ===== 上方 =====
   let rightW = 0;
   if (promo) {
-    // 促銷：整條黑底白字拉滿寬度
-    const bh = Math.round(H * 0.22);
+    // 黑底白字整條：買1送1／第2件5折
+    const bh = Math.round(H * 0.2);
     x.fillRect(0, 0, W, bh);
-    const t = promo === 'bogo' ? '買1送1' : '第2件5折';
-    fit(t, 900, bh * 0.86, W - m * 2);
-    x.fillStyle = '#fff'; x.textAlign = 'center'; x.fillText(t, W / 2, bh * 0.07); x.textAlign = 'left'; x.fillStyle = '#000';
-    y = bh + Math.round(0.5 * S.dpm);
+    const t = promo === 'bogo' ? '買1送1' : '第2件5折', b = L.fitBox(t, 900, W - m * 2, bh * 0.68);
+    bannerB = b;
+    // 字距拉開：每個字之間多空 0.3 個字寬（逐字畫，iPhone、Android 都一樣）
+    const chars = [...t], sp = 0.3;
+    let fs = b.s, cw;
+    const widths = () => { x.font = `900 ${fs}px ${LFONT}`; cw = chars.map(ch => x.measureText(ch).width); return cw.reduce((a, v) => a + v, 0) + fs * sp * (chars.length - 1); };
+    while (widths() > W - m * 2 && fs > 8) fs *= 0.96;
+    const total = widths(), mt = x.measureText(t);
+    let cx = (W - total) / 2;
+    const top = (bh - mt.actualBoundingBoxAscent - mt.actualBoundingBoxDescent) / 2;
+    x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
+    chars.forEach((ch, i) => { x.fillText(ch, cx, top + mt.actualBoundingBoxAscent); cx += cw[i] + fs * sp; });
+    x.fillStyle = '#000';
+    y = bh + g;
   } else if (lb.pack > 1) {
-    const t = lb.pack + '入'; fit(t, 700, H * 0.11, W * 0.25);
-    rightW = x.measureText(t).width; x.fillText(t, W - m - rightW, m);
+    const t = lb.pack + '入', b = L.fitBox(t, 700, W * 0.2, H * 0.08);
+    rightW = b.w; L.draw(t, 700, b, W - m, y, 'right');
   }
-  // 品名（粗體）＋細目名稱（促銷版面空間不夠就省略細目）
-  const f1 = fit(lb.name, 700, H * (promo ? 0.1 : 0.12), W - m * 2 - (rightW ? rightW + m : 0));
-  x.fillText(lb.name, m, y); y += f1 * 1.12;
-  if (lb.sub && !promo) { const f2 = fit(lb.sub, 500, H * 0.095, W - m * 2); x.fillText(lb.sub, m, y); y += f2 * 1.12; }
+  // 品名
+  const nb = L.fitBox(lb.name, 700, W - m * 2 - (rightW ? rightW + m : 0), H * (promo ? 0.1 : 0.115));
+  L.draw(lb.name, 700, nb, m, y); y += nb.a + nb.d + g;
+  // 規格（細目名稱）；第二件五折右邊加「兩件 xxx 元」
+  const two = promo === 'half' && lb.price != null ? `兩件 ${numTxt(lb.price * 1.5)} 元` : '';
+  if (lb.sub || two) {
+    const lh = H * (promo ? 0.065 : 0.075);
+    let tw = 0, hh = 0;
+    if (two) { const b = L.fitBox(two, 900, W * 0.5, lh); L.draw(two, 900, b, W - m, y, 'right'); tw = b.w; hh = b.a + b.d; }
+    if (lb.sub) { const b = L.fitBox(lb.sub, 500, W - m * 2 - (tw ? tw + m : 0), lh); L.draw(lb.sub, 500, b, m, y); hh = Math.max(hh, b.a + b.d); }
+    y += hh + g;
+  }
 
-  // ===== 最下面一行：貨號、日期（促銷版面加「單件不特價」） =====
-  const fb = Math.round(H * 0.075), yb = H - m - fb;
-  x.font = `500 ${fb}px ${font}`;
-  const full = String(lb.full || '');
-  const fullTxt = full.length === 13 ? `${full.slice(0, 2)}-${full.slice(2, 8)}-${full.slice(8, 11)}-${full.slice(11)}` : '';
-  const d = new Date(), dateTxt = S.date === '1' ? `${d.getMonth() + 1}/${d.getDate()}` : '';
-  x.fillText(promo ? [fullTxt, dateTxt].filter(Boolean).join('  ') : fullTxt, m, yb);
-  x.textAlign = 'right'; x.fillText(promo ? '（單件不特價）' : dateTxt, W - m, yb); x.textAlign = 'left';
-
-  // ===== 右下：國際條碼 =====
-  const pTop = y + Math.round(0.2 * S.dpm), pBot = yb - Math.round(0.4 * S.dpm);
-  let bx = W - m;
+  // ===== 最下面一行：貨號＋日期（左）；條碼（右） =====
+  const bottom = H - m;
+  const leftTxt = [fullFmt(lb.full), dateTxt].filter(Boolean).join('  ');
+  let bc = null, zoneBottom;
   if (showBc) {
-    const bits = eanBits(lb.code);
-    const mod = Math.max(1, Math.floor((W * 0.44 - m) / bits.length));
-    const bw = bits.length * mod; bx = W - m - bw;
-    const digH = Math.round(H * 0.075), bcH = Math.round(H * (promo ? 0.15 : 0.17)), bcTop = pBot - digH - bcH;
-    for (let i = 0; i < bits.length; i++) if (bits[i] === '1') x.fillRect(bx + i * mod, bcTop, mod, bcH);
-    fit(lb.code, 500, digH, bw); x.textAlign = 'center'; x.fillText(lb.code, bx + bw / 2, bcTop + bcH + 1); x.textAlign = 'left';
-    x.font = `700 ${Math.round(H * 0.09)}px ${font}`; x.textAlign = 'right';
-    x.fillText('元', W - m, bcTop - Math.round(H * 0.1)); x.textAlign = 'left';
+    bc = drawBarcode(x, lb, W, H, m, bottom, 0.4, Math.round(H * 0.11), H * 0.055, L);   // 一般、促銷都一樣：右下角
   }
-  const numTxt = v => v == null ? '—' : String(Math.round(v * 10) / 10);
-  let zTop = pTop;
-  const zoneW = (showBc ? bx - m : W - m - Math.round(H * 0.1)) - m;
+  if (leftTxt) {
+    const b = L.fitBox(leftTxt, 500, (bc ? bc.bx : W) - m * 2, H * 0.07);
+    L.draw(leftTxt, 500, b, m, bottom - b.a - b.d);
+    zoneBottom = bottom - b.a - b.d - g;
+  } else zoneBottom = bottom - g;
 
-  // ===== 促銷：單件價、平均一件 =====
-  let big = lb.price;
-  if (promo) {
-    const avg = lb.price == null ? null : lb.price * (promo === 'bogo' ? 0.5 : 0.75);
-    // 同一行：「單件196元」（小）＋「平均一件」（粗大），讓大字價格有更多高度
-    const t1 = `單件${numTxt(lb.price)}元 `;
-    let fs2 = Math.round(H * 0.11), fs1 = Math.round(fs2 * 0.78);
-    const widthOf = () => { x.font = `700 ${fs1}px ${font}`; const a = x.measureText(t1).width; x.font = `900 ${fs2}px ${font}`; return a + x.measureText('平均一件').width; };
-    while (widthOf() > W - m * 2 && fs2 > 10) { fs2--; fs1 = Math.round(fs2 * 0.78); }
-    x.font = `700 ${fs1}px ${font}`; const w1 = x.measureText(t1).width;
-    x.fillText(t1, m, zTop + (fs2 - fs1) * 0.8);
-    x.font = `900 ${fs2}px ${font}`; x.fillText('平均一件', m + w1, zTop);
-    zTop += fs2 * 1.08;
-    big = avg;
+  // ===== 中間：大字單件價格＋「元」 =====
+  const priceTxt = numTxt(lb.price);
+  const yuanH = H * 0.09;
+  const yb = L.fitBox('元', 700, W, yuanH);
+  let zoneR, pZoneBottom;
+  // 價格置中，「元」接在右下；條碼在最下面一行的右邊（一般、促銷同一種版面）
+  zoneR = W - m - yb.w - m;
+  pZoneBottom = bc ? Math.min(zoneBottom, bc.top - g) : zoneBottom;
+  // 促銷：價格左邊加「促銷」兩個字，字級跟上面的「買1送1」一樣
+  let zoneL = m, promoTag = null;
+  if (promo && bannerB) {
+    x.font = `900 ${Math.round(bannerB.s)}px ${LFONT}`;
+    const mm = x.measureText('促銷');
+    promoTag = { s: bannerB.s, w: mm.width, a: mm.actualBoundingBoxAscent, d: mm.actualBoundingBoxDescent };
+    zoneL = m + promoTag.w + m;
   }
-  // ===== 大字價格 =====
-  const priceTxt = numTxt(big);
-  const pf = fit(priceTxt, 900, (pBot - zTop) * 1.05, zoneW - m);
-  const pw = x.measureText(priceTxt).width, px0 = promo ? m + Math.max(0, (zoneW - pw) / 2) : m + (zoneW - pw) / 2;
-  x.fillText(priceTxt, px0, zTop + (pBot - zTop - pf * 0.95) / 2 - pf * 0.05);
-  if (!showBc) { x.font = `700 ${Math.round(H * 0.09)}px ${font}`; x.fillText('元', Math.min(W - m - Math.round(H * 0.09), px0 + pw + Math.round(0.5 * S.dpm)), pBot - Math.round(H * 0.12)); }
+  const zoneW = zoneR - zoneL, zoneH = pZoneBottom - y;
+  // 價格字固定同一個大小（每張標籤一致）；只有位數太多放不下時才縮小
+  const PRICE_H = H * 0.29;
+  const pb = L.fitBox(priceTxt, 900, zoneW, Math.min(zoneH, PRICE_H));
+  const ph = pb.a + pb.d, pTop = y + (zoneH - ph) / 2;
+  let pLeft = zoneL + (zoneW - pb.w) / 2;
+  L.draw(priceTxt, 900, pb, pLeft, pTop);
+  if (promoTag) L.draw('促銷', 900, promoTag, m, pTop + ph - promoTag.a - promoTag.d);   // 跟價格底部對齊
+  // 「元」固定在右下：有條碼時在條碼正上方、靠條碼最右邊；沒條碼也放在同一個位置
+  if (bc) L.draw('元', 700, yb, bc.bx + bc.bw, bc.top - g * 0.6 - yb.a - yb.d, 'right');
+  else {
+    const db = L.fitBox('4710000000000', 500, W * 0.4, H * 0.055);
+    const vTop = bottom - (db.a + db.d) - Math.round(H * 0.015) - Math.round(H * 0.11);   // 條碼本來會在的位置
+    L.draw('元', 700, yb, W - m, vTop - g * 0.6 - yb.a - yb.d, 'right');
+  }
   return c;
 }
 
@@ -487,6 +482,8 @@ $('camClose').onclick = stopCam;
 
 render();
 catInit();
+// 標籤字型下載好之後重畫預覽（第一次開啟時）
+if (document.fonts && document.fonts.load) Promise.all(['500', '700', '900'].map(w => document.fonts.load(`${w} 40px "Noto Sans TC"`, '價格0123456789元'))).then(() => { if (cur) render(); }).catch(() => {});
 </script>
 </body>
 </html>
