@@ -26,6 +26,8 @@ header h1{margin:0 0 10px;font-size:19px}
 .st{font-size:13px;opacity:.9;margin-top:8px}
 main{padding:12px 16px;max-width:720px;margin:0 auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.nf{border:2px solid var(--red)}
+.nfT{font-size:22px;font-weight:900;color:var(--red);margin-bottom:6px}
 .hit{display:flex;justify-content:space-between;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .hit:last-child{border-bottom:0}
 .hit small{color:var(--mut)}
@@ -54,6 +56,7 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
 #cam .hint{position:absolute;left:0;right:0;top:calc(40% - 40px);text-align:center;color:#fff;font-size:16px}
 #cam .camBtns{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:0;right:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:0 12px}
 #zoomBox{display:flex;gap:6px}
+#cam .laser{position:absolute;left:0;right:0;top:50%;height:3px;background:#00ff3c;box-shadow:0 0 8px #00ff3c;transform:translateY(-50%)}
 #zoomBox button{background:#fff;color:#1f6f43;border:0;border-radius:10px;padding:12px 14px;font-weight:700;font-size:16px}
 #zoomBox button.on{background:#3fae72;color:#fff}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;opacity:0;transition:.2s;pointer-events:none;z-index:30}
@@ -77,7 +80,7 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
   <button class="btn" id="printAll" disabled>🖨 印待印清單</button>
 </div>
 
-<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><div class="hint">把條碼放進綠框，距離約 10～15 公分<br><small id="camSt"></small></div><div class="camBtns"><span id="zoomBox"></span><button class="btn" id="camShot" type="button">📸 拍照辨識（小條碼）</button><button class="btn red" id="camClose" type="button">關閉</button></div></div>
+<div id="cam"><video id="vid" playsinline muted></video><div class="ov"></div><div class="laser"></div><div class="hint">把條碼放進綠框，距離約 10～15 公分<br><small id="camSt"></small></div><div class="camBtns"><span id="zoomBox"></span><button class="btn" id="camShot" type="button">📸 拍照辨識（小條碼）</button><button class="btn red" id="camClose" type="button">關閉</button></div></div>
 <input type="file" id="shotIn" accept="image/*" capture="environment" hidden>
 
 <dialog id="dlgSet">
@@ -98,7 +101,7 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
 <script>
 // 跟萬家福購物車共用同一個 Apps Script（條碼單資料庫 catver/catall、線上價格 prices）
 const gas = 'https://script.google.com/macros/s/AKfycbwUO_YYugwDX0XqYYDKjz6oxaJG8SZeKvpkJpbrlLRmv6OAkArbb5OL6Sjhia6V4RUo/exec';
-const APP_VER = '12/05-C';   // 每次更新改這裡，畫面上看得到是不是最新版
+const APP_VER = '12/05-E';   // 每次更新改這裡，畫面上看得到是不是最新版
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n == null ? '—' : '$' + Math.round(n).toLocaleString();
@@ -186,7 +189,10 @@ $('sf').onsubmit = e => {
   if (!CAT) { toast('條碼單資料還在下載，請稍候'); return; }
   hits = find(q);
   if (hits.length === 1) pick(0);
-  else { cur = null; render(); }
+  else {
+    cur = null; render();
+    if (!hits.length) { if (navigator.vibrate) navigator.vibrate([80, 80, 80]); toast('❌ 資料庫無此商品'); }
+  }
   if (/^\d{8,}$/.test(q)) $('q').select();
 };
 async function pick(i) {
@@ -393,17 +399,20 @@ function render() {
   let h = '';
   if (cur) {
     const p = priceOf(cur);
-    h += `<div class="card"><div class="nm">${esc(cur.name)}</div>
+    h += (cur.isManual ? `<div class="card"><div class="nm">手動做標籤</div>
+      <div class="mut">${cur.code ? '條碼 ' + esc(cur.code) + '（條碼單裡沒有）' : '沒有條碼'}</div>
+      <div class="row" style="margin:10px 0"><span class="mut">品名</span><input class="num" id="mName" style="flex:1;width:auto" placeholder="輸入品名" value="${esc(cur.name)}"></div>
+      <div class="row" style="margin-bottom:10px"><span class="mut">規格</span><input class="num" id="mSub" style="flex:1;width:auto" placeholder="可留空" value="${esc(cur.sub)}"></div>` : `<div class="card"><div class="nm">${esc(cur.name)}</div>
       <div class="mut">條碼 ${esc(cur.code)}${cur.full ? '・貨號 ' + esc(cur.full) : ''}</div>
       <div class="prices">
         <div class="pbox ${cur.use === 'online' ? 'on' : ''}" data-use="online"><span class="mut">線上購物價${cur.promo ? '（' + (cur.promo === 'bogo' ? '買一送一' : '第二件五折') + '）' : ''}</span>
           <b>${cur.loading ? '查詢中…' : cur.online != null ? money(cur.online) : '<span class="mut" style="font-size:15px">' + (cur.err ? '讀取失敗' : '線上查無') + '</span>'}</b></div>
         <div class="pbox ${cur.use === 'cat' ? 'on' : ''}" data-use="cat"><span class="mut">條碼單售價</span><b>${money(cur.cat)}</b></div>
       </div>
-      <div class="row" style="margin-bottom:10px"><span class="mut">促銷標示</span>
+`) + `      <div class="row" style="margin-bottom:10px"><span class="mut">促銷標示</span>
         <select id="promoSel"><option value="">不標示</option><option value="bogo" ${cur.promo === 'bogo' ? 'selected' : ''}>買一送一</option><option value="half" ${cur.promo === 'half' ? 'selected' : ''}>第二件五折</option></select>
         ${cur.promo && cur.promoAuto ? '<span class="mut">（線上購物正在' + PROMO[cur.promo] + '）</span>' : ''}</div>
-      <div class="row" style="margin-bottom:10px"><span class="mut">自訂價格</span><input class="num" id="man" type="number" inputmode="numeric" placeholder="不改留空" value="${cur.use === 'manual' ? cur.manual : ''}"></div>
+      <div class="row" style="margin-bottom:10px"><span class="mut">${cur.isManual ? '價格' : '自訂價格'}</span><input class="num" id="man" type="number" inputmode="numeric" placeholder="${cur.isManual ? '輸入價格' : '不改留空'}" value="${cur.use === 'manual' && cur.manual != null ? cur.manual : ''}"></div>
       <canvas class="pv" id="pv"></canvas>
       <div class="row" style="justify-content:space-between">
         <div class="row"><span class="mut">張數</span><input class="num" id="cnt" type="number" min="1" value="1" style="width:70px"></div>
@@ -412,7 +421,12 @@ function render() {
   }
   if (hits.length) h += `<div class="card"><div class="mut" style="margin-bottom:4px">找到 ${hits.length}${hits.length >= 80 ? '+' : ''} 項，點一下選擇</div>` +
     hits.map((it, i) => `<div class="hit" data-i="${i}"><div><div>${esc(it.name)}</div><small>${esc(it.code)}</small></div><b>${money(it.cat)}</b></div>`).join('') + `</div>`;
-  else if (!cur && $('q').value.trim() && CAT) h += `<div class="card mut">找不到「${esc($('q').value.trim())}」</div>`;
+  else if (!cur && $('q').value.trim() && CAT) {
+    const q = $('q').value.trim(), isCode = /^\d{8,}$/.test(q);
+    h += `<div class="card nf"><div class="nfT">❌ 資料庫無此商品</div>
+      <div class="mut">${isCode ? '條碼 <b>' + esc(q) + '</b> 不在條碼單裡' : '條碼單裡找不到「' + esc(q) + '」'}。可能是新商品、條碼單還沒更新，或掃描讀錯。</div>
+      <div class="row" style="margin-top:10px"><button class="btn" data-a="rescan">📷 再掃一次</button><button class="btn sec" data-a="manual">✏️ 手動做標籤</button></div></div>`;
+  }
   if (queue.length) h += `<div class="card"><div class="row" style="justify-content:space-between"><b>待印清單</b><button class="btn sec" data-a="qclear" style="padding:6px 12px">清空</button></div>` +
     queue.map((q, i) => `<div class="q"><div><div>${esc(q.name)}</div><small class="mut">${money(q.price)}${PROMO[q.promo] ? '・' + PROMO[q.promo] : ''}・${q.qty} 張</small></div><button class="btn sec" data-a="qdel" data-i="${i}" style="padding:6px 12px">移除</button></div>`).join('') + `</div>`;
   if (!h) h = `<div class="card mut">用相機 📷 或掃描槍掃商品條碼，也可以輸入品名查詢。<br>查到後會自動帶入<b>萬家福線上購物的即時價格</b>，確認後按「列印」送到 RawBT 印出價格標籤。</div>`;
@@ -425,6 +439,13 @@ $('main').addEventListener('click', e => {
   const pb = e.target.closest('.pbox'); if (pb && cur) { if (pb.dataset.use === 'online' && cur.online == null) return; cur.use = pb.dataset.use; render(); return; }
   const b = e.target.closest('[data-a]'); if (!b) return;
   const a = b.dataset.a, n = Math.max(1, parseInt(($('cnt') || {}).value, 10) || 1);
+  if (a === 'rescan') { $('q').value = ''; render(); $('scan').click(); return; }
+  if (a === 'manual') {   // 條碼單沒有的商品：自己輸入品名、價格做標籤
+    const q = $('q').value.trim(), code = /^\d{8,}$/.test(q) && eanOk(q) ? q : '';
+    cur = { code, name: code ? '' : q, sub: '', cat: null, pack: 1, full: '', online: null, use: 'manual', manual: null, isManual: true };
+    render(); setTimeout(() => { const el = $('mName'); if (el) el.focus(); }, 50); return;
+  }
+  if ((a === 'print' || a === 'add' || a === 'share') && cur && cur.isManual && (!cur.name.trim() || priceOf(cur) == null)) { toast('請先輸入品名和價格'); return; }
   if (a === 'print') printLabels([curLabel(n)]);
   else if (a === 'share') shareImage(curLabel());
   else if (a === 'add') { queue.push(curLabel(n)); saveQ(); toast('已加入待印'); cur = null; $('q').value = ''; render(); $('q').focus(); }
@@ -435,9 +456,13 @@ $('main').addEventListener('change', e => {
   if (e.target.id === 'promoSel' && cur) { cur.promo = e.target.value; const pv = $('pv'), c = drawLabel(curLabel()); pv.getContext('2d').drawImage(c, 0, 0); }
 });
 $('main').addEventListener('input', e => {
+  if ((e.target.id === 'mName' || e.target.id === 'mSub') && cur) {
+    cur[e.target.id === 'mName' ? 'name' : 'sub'] = e.target.value;
+    const pv = $('pv'), c = drawLabel(curLabel()); pv.getContext('2d').drawImage(c, 0, 0); return;
+  }
   if (e.target.id === 'man' && cur) {
     const v = parseFloat(e.target.value);
-    if (v > 0) { cur.manual = v; cur.use = 'manual'; } else if (cur.use === 'manual') cur.use = cur.online != null ? 'online' : 'cat';
+    if (v > 0) { cur.manual = v; cur.use = 'manual'; } else if (cur.isManual) cur.manual = null; else if (cur.use === 'manual') cur.use = cur.online != null ? 'online' : 'cat';
     const pv = $('pv'), c = drawLabel(curLabel()); pv.getContext('2d').drawImage(c, 0, 0);
     document.querySelectorAll('.pbox').forEach(x => x.classList.toggle('on', x.dataset.use === cur.use));
   }
@@ -497,19 +522,23 @@ $('scan').onclick = async () => {
     }
     const v = $('vid'); v.srcObject = stream; await v.play();
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-    let n = 0; const seen = {};
+    let n = 0; const seen = {}, t0 = Date.now(); let hinted = false;
     $('camSt').textContent = '掃描中（' + detKind + '）';
     const loop = async () => {
       if (!scanning) return;
       const vw = v.videoWidth, vh = v.videoHeight;
+      if (!hinted && Date.now() - t0 > 6000) { hinted = true; $('camSt').textContent = '還沒讀到條碼：拉遠一點（15～20 公分）讓它對焦，或按「📸 拍照辨識」'; }
       if (vw && vh) {
         n++;
         // 輪流三種範圍：①中間區域（原始解析度）②整個畫面 ③中間更小一塊放大 2 倍（數位變焦，給小條碼用）
         let sx = 0, sy = 0, sw = vw, sh = vh, k;
-        const pass = n % 3;
-        if (pass === 1) { sw = vw * 0.9; sh = vh * 0.45; k = Math.min(1, 1920 / sw); }
-        else if (pass === 2) { k = Math.min(1, 1280 / Math.max(sw, sh)); }
-        else { sw = vw * 0.5; sh = vh * 0.22; k = Math.min(2, 1600 / sw); }
+        // 跟賣場掃描器一樣，主要沿著中間那條綠線辨識：
+        // 大部分時間只看綠線上下一窄條（原始解析度，最快）；偶爾看整個綠框、整個畫面、中間放大，條碼放偏也掃得到
+        const pass = n % 6;
+        if (pass === 1 || pass === 3 || pass === 5) { sw = vw * 0.95; sh = vh * 0.12; k = Math.min(1.5, 1920 / sw); }
+        else if (pass === 2) { sw = vw * 0.9; sh = vh * 0.45; k = Math.min(1, 1920 / sw); }
+        else if (pass === 4) { sw = vw * 0.5; sh = vh * 0.18; k = Math.min(2, 1600 / sw); }
+        else { k = Math.min(1, 1280 / Math.max(sw, sh)); }
         sx = (vw - sw) / 2; sy = (vh - sh) / 2;
         cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
         cx.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
