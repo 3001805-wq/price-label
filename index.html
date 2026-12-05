@@ -98,6 +98,7 @@ select{font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line)
 <script>
 // 跟萬家福購物車共用同一個 Apps Script（條碼單資料庫 catver/catall、線上價格 prices）
 const gas = 'https://script.google.com/macros/s/AKfycbwUO_YYugwDX0XqYYDKjz6oxaJG8SZeKvpkJpbrlLRmv6OAkArbb5OL6Sjhia6V4RUo/exec';
+const APP_VER = '12/05-C';   // 每次更新改這裡，畫面上看得到是不是最新版
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n == null ? '—' : '$' + Math.round(n).toLocaleString();
@@ -130,7 +131,7 @@ function catUse(d) {
   const byId = {};
   d.rows.forEach((r, i) => { if (!(r[0] in byId)) byId[r[0]] = i; });
   CAT = { ver: d.ver, rows: d.rows, low: d.rows.map(r => String(r[1]).toLowerCase()), byId };
-  $('st').textContent = `條碼單 ${d.rows.length.toLocaleString()} 項已就緒・查詢時自動帶入線上價格`;
+  $('st').textContent = `條碼單 ${d.rows.length.toLocaleString()} 項已就緒・版本 ${APP_VER}`;
 }
 async function catInit() {
   try { catUse(await idb('readonly', st => st.get('cat'))); } catch (e) {}
@@ -446,7 +447,7 @@ $('main').addEventListener('input', e => {
    Android Chrome：內建條碼辨識。iPhone 等：WebAssembly 版 ZXing（快）；載入失敗再退回舊的 JavaScript 版 ZXing（慢但穩）。
    辨識時輪流用「綠框區域」和「整個畫面」，條碼放歪、放偏也掃得到。 */
 let stream = null, scanning = false, detector = null, detKind = '';
-const SCAN_FORMATS = ['ean_13', 'ean_8', 'upc_a'];
+const SCAN_FORMATS = ['ean_13', 'ean_8'];   // 台灣商品都是 EAN-13／EAN-8；不收 UPC，避免倒過來的條碼被誤讀
 const isAndroid = /Android/i.test(navigator.userAgent);
 function loadScript(src) {
   return new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => no(new Error('下載失敗')); document.head.appendChild(sc); });
@@ -465,7 +466,7 @@ async function getDetector() {
     // 退回舊版 JavaScript ZXing
     if (!window.ZXing) await loadScript('https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js');
     const hints = new Map();
-    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8, ZXing.BarcodeFormat.UPC_A]);
+    hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8]);
     hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
     const rd = new ZXing.MultiFormatReader(); rd.setHints(hints);
     detKind = 'JS';
@@ -496,7 +497,7 @@ $('scan').onclick = async () => {
     }
     const v = $('vid'); v.srcObject = stream; await v.play();
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-    let n = 0;
+    let n = 0; const seen = {};
     $('camSt').textContent = '掃描中（' + detKind + '）';
     const loop = async () => {
       if (!scanning) return;
@@ -514,8 +515,13 @@ $('scan').onclick = async () => {
         cx.drawImage(v, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
         try {
           const r = await det.detect(cv);
-          const hit = (r || []).find(b => eanOk(b.rawValue) || (/^\d{12}$/.test(b.rawValue) && eanOk('0' + b.rawValue)));
-          if (hit) { found(hit.rawValue); return; }
+          for (const b of (r || [])) {
+            const v2 = b.rawValue;
+            if (!eanOk(v2)) continue;
+            seen[v2] = (seen[v2] || 0) + 1;
+            // 防誤讀：條碼單裡有的，連續讀到 2 次才算；條碼單沒有的要讀到 3 次
+            if (seen[v2] >= (CAT && v2 in CAT.byId ? 2 : 3)) { found(v2); return; }
+          }
         } catch (e) { $('camSt').textContent = '辨識錯誤：' + e.message; }
       }
       setTimeout(loop, detKind === 'JS' ? 60 : 0);
@@ -539,7 +545,8 @@ $('shotIn').onchange = async e => {
       cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
       cx.drawImage(img, (W0 - sw) / 2, (H0 - sh) / 2, sw, sh, 0, 0, cv.width, cv.height);
       const res = await det.detect(cv);
-      const hit = (res || []).find(b => eanOk(b.rawValue) || (/^\d{12}$/.test(b.rawValue) && eanOk('0' + b.rawValue)));
+      const ok = (res || []).filter(b => eanOk(b.rawValue));
+      const hit = ok.find(b => CAT && b.rawValue in CAT.byId) || ok[0];
       if (hit) { found(hit.rawValue); return; }
     }
     toast('照片裡找不到條碼，請讓條碼佔畫面大一點、對焦清楚再拍');
